@@ -1,0 +1,12 @@
+config.php
+.DS_Store
+
+# Ignore all files in the folder
+storage/*
+tmp/*
+
+# Allow the folder itself
+!storage/
+!tmp/
+!storage/.gitkeep
+!tmp/.gitkeep

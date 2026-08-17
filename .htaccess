@@ -1,0 +1,42 @@
+<IfModule mod_rewrite.c>
+    <IfModule mod_negotiation.c>
+        Options -MultiViews -Indexes
+    </IfModule>
+
+    RewriteEngine On
+
+    # Handle Authorization Header
+    # RewriteCond %{HTTP:Authorization} .
+    # RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Redirect Trailing Slashes If Not A Folder...
+    # RewriteCond %{REQUEST_FILENAME} !-d
+    # RewriteCond %{REQUEST_URI} (.+)/$
+    # RewriteRule ^ %1 [L,R=301]
+
+    # Berkas sing ora oleh diwaca liwat web.
+    #
+    # Aturan iki KUDU ndhisiki aturan front controller ing ngisor, merga
+    # aturan kuwi mung ngoper request sing DUDU berkas nyata — berkas nyata
+    # kaya storage/logs/error-*.log utawa storage/*.sqlite bakal dilayani
+    # langsung dening Apache nek ora dicegat ing kene.
+    #
+    # storage/ dhewe sengaja tetep mbukak, merga STORAGE_URL pancen kanggo
+    # nyuguhake berkas unggahan. Sing ditutup mung isi sing sensitif.
+    RewriteRule ^(core|routes|tests|container)/ - [F,L]
+    RewriteRule ^storage/logs/ - [F,L]
+    RewriteRule ^tmp/ - [F,L]
+    RewriteRule ^config(\.example)?\.php$ - [F,L]
+    RewriteRule \.(sqlite|sqlite3|db|log|sh|ini|md)$ - [F,L]
+
+    # Berkas unggahan ora oleh tau dieksekusi. Upload wis nganggo daftar putih
+    # ekstensi, nanging iki lapis kapindho: nek daftar kuwi tau bocor, berkas
+    # .php ing storage/ mung diundhuh, dudu dilakoni dening server.
+    RewriteRule ^(storage|tmp)/.*\.(php|phtml|phps|php[0-9]|phar|pl|py|cgi|shtml|htaccess)$ - [F,L]
+
+    # Send Requests To Front Controller...
+    # RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteCond %{REQUEST_FILENAME} !-f
+
+    RewriteRule ^ index.php [L]
+</IfModule>
