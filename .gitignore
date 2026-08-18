@@ -10,7 +10,3 @@ tmp/*
 !tmp/
 !storage/.gitkeep
 !tmp/.gitkeep
-
-# web profil: lokal waé, ora melu ing repo framework
-site/
-tools/
