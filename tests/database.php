@@ -3,17 +3,38 @@
 // ============================================================================
 // TASK 1 — layer database multi-driver.
 //
-// Skenario sing padha dijalanke ing sqlite, mysql, lan pgsql. Sing dites dudu
-// "bisa konek", nanging apa kelakuane pancen padha ing telu driver.
+// Skenario sing padha dijalanke ing sqlite, mysql, pgsql, lan firebird
+// (2.5 + 3.0). Sing dites dudu "bisa konek", nanging apa kelakuane pancen
+// padha ing kabeh driver.
+//
+// Jeneng koneksi lan jeneng driver ora mesthi padha — firebird25 lan
+// firebird30 loro-lorone driver-e 'firebird', mula dipisah dadi peta,
+// dudu dhaptar prasaja kaya sadurunge.
 // ============================================================================
 
 require __DIR__ . "/../config.php";
 require __DIR__ . "/../core/bootstrap.php";
 require __DIR__ . "/lib.php";
 
-$drivers = ["sqlite", "mysql", "pgsql"];
+$koneksi = [
+    "sqlite" => "sqlite",
+    "mysql" => "mysql",
+    "pgsql" => "pgsql",
+    "firebird25" => "firebird",
+    "firebird30" => "firebird",
+];
 
-foreach ($drivers as $con) {
+// Kanggo SQL mentah ing ngisor iki sing nyebut jeneng tabel/kolom langsung
+// (dudu liwat DB::quote()/QueryBuilder, sing mesthi ngutip dhewe) — tabel
+// asil Schema::create() kekutip huruf cilik, mangka nek disebut tanpa kutip
+// ing firebird bakal dilipet dadi UPPERCASE lan ora ketemu. Driver liyane
+// ora butuh iki merga wis konsisten karo apa sing ditulis.
+function rawId($nama, $driver)
+{
+    return "firebird" === $driver ? '"' . $nama . '"' : $nama;
+}
+
+foreach ($koneksi as $con => $driver) {
 
     subject("core/database.php [{$con}]");
 
@@ -21,11 +42,11 @@ foreach ($drivers as $con) {
 
     $connected = true;
 
-    it("bisa konek lan driver-e bener", function () use ($con, &$connected) {
+    it("bisa konek lan driver-e bener", function () use ($con, $driver, &$connected) {
         try {
             $pdo = DB::connection($con);
 
-            assertSame($con, DB::driver($con), "jeneng driver");
+            assertSame($driver, DB::driver($con), "jeneng driver");
             assertTrue($pdo instanceof PDO, "asile PDO");
         } catch (DatabaseException $e) {
             $connected = false;
@@ -81,13 +102,21 @@ foreach ($drivers as $con) {
         assertSame([1, 2, 3, 4], $ids, "id urut seko 1");
     });
 
-    it("DB::lastInsertId() sinkron karo insertGetId", function () use ($con) {
+    it("DB::lastInsertId() sinkron karo insertGetId", function () use ($con, $driver) {
         $id = DB::table("produk", $con)->insertGetId([
             "nama" => "Webcam", "kategori" => "display", "harga" => "320000.00",
             "stok" => 5, "aktif" => true, "catatan" => null,
         ]);
 
-        assertSame((string) $id, DB::lastInsertId($con), "lastInsertId cocog");
+        if ("firebird" === $driver) {
+            // firebird ora nduwe global 'id pungkasan ing sesi iki' kaya
+            // lastval() postgres — jeneng generator-e kudu disebutake cetha
+            $urutan = DB::sequenceName("produk", "id", $con);
+
+            assertSame((string) $id, DB::lastInsertId($con, $urutan), "lastInsertId cocog (jeneng generator dicebut)");
+        } else {
+            assertSame((string) $id, DB::lastInsertId($con), "lastInsertId cocog");
+        }
 
         DB::table("produk", $con)->where("id", $id)->delete();
     });
@@ -183,10 +212,10 @@ foreach ($drivers as $con) {
 
     // ---- quoting identifier -------------------------------------------------
 
-    it("identifier dikutip manut driver", function () use ($con) {
+    it("identifier dikutip manut driver", function () use ($con, $driver) {
         $sql = DB::table("produk", $con)->select("id", "nama")->where("kategori", "display")->toSql();
 
-        if ("mysql" === $con) {
+        if ("mysql" === $driver) {
             assertContains("`produk`", $sql, "mysql nganggo backtick");
             assertNotContains('"produk"', $sql, "mysql ora nganggo kutip ganda");
         } else {
@@ -430,9 +459,15 @@ foreach ($drivers as $con) {
 
     // ---- raw sql ------------------------------------------------------------
 
-    it("fetchAll nganggo binding {nama} — kutip dibuwang otomatis", function () use ($con) {
+    it("fetchAll nganggo binding {nama} — kutip dibuwang otomatis", function () use ($con, $driver) {
+        // firebird ora ngerti LIMIT — ROWS kuwi padanane (delengen
+        // compileLimit() ing QueryBuilder). Iki mung soal SQL mentah sing
+        // pancen kudu ditulis khusus driver, dudu soal binding-e.
+        $potongan = "firebird" === $driver ? "ROWS {limit}" : "LIMIT {limit}";
+
         $rows = DB::fetchAll(
-            "SELECT nama FROM produk WHERE kategori = '{kategori}' ORDER BY id LIMIT {limit}",
+            "SELECT " . rawId("nama", $driver) . " FROM " . rawId("produk", $driver)
+                . " WHERE " . rawId("kategori", $driver) . " = '{kategori}' ORDER BY " . rawId("id", $driver) . " {$potongan}",
             ["kategori" => "aksesoris", "limit" => 2],
             $con
         );
@@ -441,11 +476,12 @@ foreach ($drivers as $con) {
         assertSame("Keyboard", $rows[0]["nama"], "baris kapisan");
     });
 
-    it("binding nutup celah injeksi SQL", function () use ($con) {
+    it("binding nutup celah injeksi SQL", function () use ($con, $driver) {
         $jahat = "aksesoris' OR '1'='1";
 
         $rows = DB::fetchAll(
-            "SELECT nama FROM produk WHERE kategori = '{kategori}'",
+            "SELECT " . rawId("nama", $driver) . " FROM " . rawId("produk", $driver)
+                . " WHERE " . rawId("kategori", $driver) . " = '{kategori}'",
             ["kategori" => $jahat],
             $con
         );
@@ -453,10 +489,10 @@ foreach ($drivers as $con) {
         assertCount(0, $rows, "input jahat ora mbukak kabeh baris");
     });
 
-    it("whereRaw kaping pindho ora rebutan jeneng binding", function () use ($con) {
+    it("whereRaw kaping pindho ora rebutan jeneng binding", function () use ($con, $driver) {
         $rows = DB::table("produk", $con)
-            ->whereRaw("stok >= {nilai}", ["nilai" => 4])
-            ->whereRaw("stok <= {nilai}", ["nilai" => 20])
+            ->whereRaw(rawId("stok", $driver) . " >= {nilai}", ["nilai" => 4])
+            ->whereRaw(rawId("stok", $driver) . " <= {nilai}", ["nilai" => 20])
             ->orderBy("id")
             ->get();
 
@@ -468,9 +504,13 @@ foreach ($drivers as $con) {
         assertSame("Keyboard", $rows[0]["nama"], "baris kapisan");
     });
 
-    it("fetchOne mbalekake null nalika ora ono asile", function () use ($con) {
+    it("fetchOne mbalekake null nalika ora ono asile", function () use ($con, $driver) {
         assertNull(
-            DB::fetchOne("SELECT nama FROM produk WHERE nama = '{nama}'", ["nama" => "Gundam"], $con),
+            DB::fetchOne(
+                "SELECT " . rawId("nama", $driver) . " FROM " . rawId("produk", $driver) . " WHERE " . rawId("nama", $driver) . " = '{nama}'",
+                ["nama" => "Gundam"],
+                $con
+            ),
             "asile null"
         );
     });
@@ -491,24 +531,46 @@ foreach ($drivers as $con) {
 
     // ---- transaksi ----------------------------------------------------------
 
-    it("DB::transaction() rollback nalika ono exception", function () use ($con) {
-        $sadurunge = DB::table("produk", $con)->count();
+    if ("firebird" === $driver) {
+        // pdo_firebird nduwe bug rollBack() sing ora tenanan mbatalake
+        // owahan (dikonfirmasi tenanan ing Firebird 2.5.9 lan 3.0.10, klien
+        // padha — dadi dudu soal mismatch versi). DB::transaction() mula
+        // dilarang babar pisan kanggo firebird, dudu dites kelakuan
+        // rollback-e kaya driver liyane.
+        it("DB::transaction() nolak firebird kanthi cetha", function () use ($con) {
+            $kena = false;
 
-        try {
-            DB::transaction(function () use ($con) {
-                DB::table("produk", $con)->insert([
-                    "nama" => "Rollback", "kategori" => "lain", "harga" => "1.00",
-                    "stok" => 1, "aktif" => true, "catatan" => null,
-                ]);
+            try {
+                DB::transaction(function () {
+                }, $con);
+            } catch (DatabaseException $e) {
+                $kena = true;
 
-                throw new RuntimeException("sengaja gagal");
-            }, $con);
-        } catch (RuntimeException $e) {
-            // pancen dikarepke
-        }
+                assertContains("durung didhukung", $e->getMessage(), "pesen nyebut alesane");
+            }
 
-        assertSame($sadurunge, DB::table("produk", $con)->count(), "cacah baris ora owah");
-    });
+            assertTrue($kena, "DB::transaction() nolak koneksi firebird");
+        });
+    } else {
+        it("DB::transaction() rollback nalika ono exception", function () use ($con) {
+            $sadurunge = DB::table("produk", $con)->count();
+
+            try {
+                DB::transaction(function () use ($con) {
+                    DB::table("produk", $con)->insert([
+                        "nama" => "Rollback", "kategori" => "lain", "harga" => "1.00",
+                        "stok" => 1, "aktif" => true, "catatan" => null,
+                    ]);
+
+                    throw new RuntimeException("sengaja gagal");
+                }, $con);
+            } catch (RuntimeException $e) {
+                // pancen dikarepke
+            }
+
+            assertSame($sadurunge, DB::table("produk", $con)->count(), "cacah baris ora owah");
+        });
+    }
 
     Schema::drop("produk", $con);
 }

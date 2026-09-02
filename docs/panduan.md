@@ -235,7 +235,7 @@ curl http://127.0.0.1:8000/produk
 {"data":[{"id":"1","nama":"Keyboard Mekanik","harga":"750000.00","stok":"12","aktif":"1", …}]}
 ```
 
-Perhatikan: **semuanya string.** Itu disengaja — seragam di ketiga driver, jadi pindah driver tidak mengubah tipe yang diterima kode. Untuk tipe PHP asli, minta secara eksplisit:
+Perhatikan: **semuanya string.** Itu disengaja — seragam di semua driver, jadi pindah driver tidak mengubah tipe yang diterima kode. Untuk tipe PHP asli, minta secara eksplisit:
 
 ```php
 DB::table('produk')
@@ -918,6 +918,20 @@ PostgreSQL:
 ],
 ```
 
+Firebird (2.5 atau 3.0 — driver-nya sama, tidak perlu dibedakan):
+
+```php
+'default' => [
+    'driver' => 'firebird',
+    'host' => '127.0.0.1',
+    'port' => 3050,
+    'username' => 'SYSDBA',
+    'password' => 'rahasia',
+    'database' => '/path/menyang/database.fdb', // path .fdb di server, bukan nama database
+    'charset' => 'UTF8', // cocokkan karo charset asline database
+],
+```
+
 Bisa mendefinisikan beberapa koneksi sekaligus; kuncinya jadi argumen terakhir:
 
 ```php
@@ -926,17 +940,19 @@ DB::fetchAll('SELECT …', [], 'gudang');
 Schema::create('produk', [...], 'gudang');
 ```
 
-### Yang dijamin sama di ketiga driver
+### Yang dijamin sama di keempat driver
 
 | Hal | Perlakuan |
 | --- | --- |
-| **Quoting identifier** | Backtick untuk MySQL, kutip ganda untuk Postgres & SQLite |
-| **Auto increment** | `insertGetId()` selalu balikin id — di Postgres otomatis pakai `RETURNING` |
+| **Quoting identifier** | Backtick untuk MySQL, kutip ganda untuk Postgres, SQLite & Firebird |
+| **Auto increment** | `insertGetId()` selalu balikin id — di Postgres/Firebird otomatis pakai `RETURNING` |
 | **Boolean** | Ditulis pakai tipe asli tiap driver, dibaca selalu `'1'`/`'0'` — `t`/`f` dari Postgres dinormalkan |
-| **LIMIT / OFFSET** | Sama persis. `offset()` tanpa `limit()` ditambal per driver |
+| **LIMIT / OFFSET** | Sama secara hasil. Firebird pakai `ROWS … TO …`, driver lain `LIMIT`/`OFFSET` — beda sintaks, ditambal query builder |
 | **Tipe hasil** | Semua skalar jadi `string`, `NULL` tetap `null`. Pakai `casts()` untuk tipe asli |
 
 Jaminan ini berlaku untuk query builder dan binding `{nama}`. **Begitu menulis SQL mentah** yang memakai fitur khusus driver — `RETURNING`, `ON DUPLICATE KEY`, `ILIKE`, fungsi tanggal — portabilitasnya jadi tanggung jawabmu.
+
+**Firebird beda lebih jauh dari tiga driver lain**, cukup untuk dibaca sendiri sebelum dipakai: `DB::transaction()` tidak tersedia (bug rollback di `pdo_firebird`), identifier tanpa kutip dilipat jadi UPPERCASE, dan butuh compile ekstensi terpisah. Detail lengkapnya di [Referensi → DB → Firebird](referensi.md#firebird) dan [Deploy → Firebird](deploy.md#firebird).
 
 ---
 

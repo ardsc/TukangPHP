@@ -3,11 +3,16 @@
 // ----------------------------------------------------------------------------
 // Query builder
 //
-// Sing dijamin seragam ing telu driver:
-//   - quoting identifier   -> backtick (mysql) vs kutip ganda (pgsql/sqlite)
-//   - LIMIT / OFFSET       -> offset tanpa limit ditambal per driver
+// Sing dijamin seragam ing kabeh driver (sqlite/mysql/pgsql/firebird):
+//   - quoting identifier   -> backtick (mysql) vs kutip ganda (liyane)
+//   - LIMIT / OFFSET       -> offset tanpa limit ditambal per driver, firebird
+//                             nganggo ROWS (delengen compileLimit())
 //   - boolean              -> ditulis manut tipe asli driver, diwaca dadi bool
 //   - auto increment       -> insertGetId() mesthi mbalekake id, kalebu postgres
+//                             lan firebird (RETURNING)
+//
+// Sing DUDU seragam: DB::transaction() ora didhukung ing firebird — delengen
+// DB::transaction() kanggo alesane.
 // ----------------------------------------------------------------------------
 
 class QueryBuilder
@@ -315,6 +320,28 @@ class QueryBuilder
     {
         if (null === $this->limit and null === $this->offset) return "";
 
+        // Firebird ora nduwe LIMIT/OFFSET — nganggo ROWS <awal> TO <akhir>,
+        // 1-indexed lan nempel ing mburi query persis kaya driver liyane.
+        // FIRST/SKIP (alternatif liyane Firebird) ora dienggo merga kudu
+        // nempel ing ngarep SELECT, dadi bakal meksa toSql() dirombak.
+        if ("firebird" == $this->driver) {
+            if (null !== $this->limit and null === $this->offset) {
+                return " ROWS {$this->limit}";
+            }
+
+            $awal = (null === $this->offset ? 0 : $this->offset) + 1;
+
+            if (null !== $this->limit) {
+                $akhir = $awal + $this->limit - 1;
+
+                return " ROWS {$awal} TO {$akhir}";
+            }
+
+            // OFFSET tanpa LIMIT: padha karo driver liyane, nganggo wates
+            // dhuwur sing ora mungkin kegayuh
+            return " ROWS {$awal} TO " . PHP_INT_MAX;
+        }
+
         if (null !== $this->limit and null === $this->offset) {
             return " LIMIT {$this->limit}";
         }
@@ -434,6 +461,13 @@ class QueryBuilder
 
         $target = "*" === $column ? "*" : DB::quote($column, $this->con);
 
+        // firebird ngetung AVG() kolom INTEGER nganggo aritmetika integer
+        // (50/4 dadi 12, dudu 12.5) — telu driver liyane otomatis promosi
+        // dadi desimal. Dicast dhisik ben kelakuane padha.
+        if ("AVG" === $fungsi and "firebird" === $this->driver and "*" !== $target) {
+            $target = "CAST({$target} AS DOUBLE PRECISION)";
+        }
+
         $sql = "SELECT {$fungsi}({$target}) AS hasil FROM " . DB::quote($this->table, $this->con)
             . $this->compileJoin()
             . $this->compileWhere()
@@ -445,7 +479,11 @@ class QueryBuilder
 
         $statement->closeCursor();
 
-        return false === $row ? null : $row["hasil"];
+        // reset(), dudu $row["hasil"] — firebird nglipet alias sing ora
+        // dikutip dadi UPPERCASE ("HASIL"), dadi jenenge ora mesthi "hasil"
+        // apa anane. reset() njukuk nilai kolom siji-sijine iki tanpa
+        // gumantung marang jeneng key-e.
+        return false === $row ? null : reset($row);
     }
 
     public function count()
@@ -561,7 +599,9 @@ class QueryBuilder
             . " (" . implode(", ", $columns) . ")"
             . " VALUES (" . implode(", ", $placeholders) . ")";
 
-        if ("pgsql" == $this->driver) {
+        // postgres lan firebird pareng RETURNING — firebird malah kudu, merga
+        // lastInsertId()-e ora didhukung pdo_firebird babar pisan
+        if (in_array($this->driver, ["pgsql", "firebird"], true)) {
             $sql .= " RETURNING " . DB::quote($this->key, $this->con);
 
             $statement = $this->run($sql);

@@ -45,6 +45,26 @@ const DATABASE = [
         'password' => '',
         'database' => 'nama_database',
     ],
+
+    // 'database' kene path .fdb ing server Firebird, DUDU jeneng database
+    // kaya driver liyane. Port bawaan Firebird 3050, dudu 3306/5432.
+    //
+    // Charset kudu cocog karo charset asline database — akeh database
+    // Firebird lawas (aplikasi Delphi/ERP jaman ndhisik) nganggo WIN1252
+    // utawa NONE, dudu UTF8. Salah nyetel iki bisa ngrusak teks Indonesia.
+    //
+    // Ati-ati: DB::transaction() DURUNG DIDHUKUNG ing firebird —
+    // pdo_firebird nduwe bug rollBack() sing ora tenanan mbatalake owahan
+    // (delengen docs/deploy.md#firebird). Operasi siji-siji tetep aman.
+    'firebird' => [
+        'driver' => 'firebird',
+        'host' => '127.0.0.1',
+        'port' => 3050,
+        'username' => 'SYSDBA',
+        'password' => '',
+        'database' => '/path/menyang/database.fdb',
+        'charset' => 'UTF8',
+    ],
 ];
 
 // CORS

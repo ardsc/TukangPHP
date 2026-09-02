@@ -290,10 +290,10 @@ Cara ketiga itu berbasis konvensi: definisikan fungsi bernama `{rule}Check` di m
 | `DB::fetchAll($sql, $bind = [], $con)` | Array baris |
 | `DB::fetchOne($sql, $bind = [], $con)` | Baris pertama, atau `null` |
 | `DB::lastInsertId($con, $sequence = null)` | Id terakhir sebagai string, atau `null` |
-| `DB::sequenceName($tabel, $kolom, $con)` | Nama sequence Postgres, atau `null` |
-| `DB::transaction($callback, $con)` | Nilai kembalian callback |
+| `DB::sequenceName($tabel, $kolom, $con)` | Nama sequence Postgres/generator Firebird, atau `null` |
+| `DB::transaction($callback, $con)` | Nilai kembalian callback — **lempar `DatabaseException` untuk firebird**, lihat [Firebird](#firebird) |
 | `DB::connection($con)` | Objek `PDO` |
-| `DB::driver($con)` | `'sqlite'` \| `'mysql'` \| `'pgsql'` |
+| `DB::driver($con)` | `'sqlite'` \| `'mysql'` \| `'pgsql'` \| `'firebird'` |
 | `DB::quote($nama, $con)` | Identifier yang sudah di-quote |
 | `DB::forget($con = null)` | Tutup cache koneksi |
 | `DB::opened()` | Daftar koneksi yang sudah dibuka |
@@ -313,7 +313,7 @@ Placeholder yang tidak ada di `$bind` dibiarkan apa adanya. Placeholder **tidak 
 
 ### Tipe hasil
 
-Semua nilai skalar dikembalikan sebagai `string`, `NULL` tetap `null` — seragam di ketiga driver, jadi pindah driver tidak mengubah tipe yang diterima kode. Boolean dari Postgres (`t`/`f`) dinormalkan jadi `'1'`/`'0'`.
+Semua nilai skalar dikembalikan sebagai `string`, `NULL` tetap `null` — seragam di semua driver, jadi pindah driver tidak mengubah tipe yang diterima kode. Boolean dari Postgres (`t`/`f`) dinormalkan jadi `'1'`/`'0'`.
 
 Untuk tipe PHP asli, pakai `QueryBuilder::casts()`.
 
@@ -336,6 +336,16 @@ DB::lastInsertId('default', DB::sequenceName('produk', 'id'));
 ```
 
 Cara yang lebih aman: pakai `insertGetId()`, yang memakai `RETURNING` dan tidak bergantung pada session sama sekali.
+
+### Firebird
+
+Satu driver (`'firebird'`) untuk versi 2.5 maupun 3.0 — tidak ada deteksi versi, semua perilaku di bawah sama persis di keduanya (sudah diverifikasi langsung, bukan diasumsikan).
+
+- **`DB::transaction()` selalu `throw DatabaseException`** untuk koneksi firebird. `pdo_firebird` punya bug: `rollBack()` tidak benar-benar membatalkan perubahan. Operasi satuan (`insert`/`update`/`delete`/`insertGetId`) tetap aman.
+- **`DB::lastInsertId($con)` tanpa `$sequence` juga `throw`** — Firebird tidak punya padanan `lastval()` yang session-scoped. Pakai `insertGetId()`, atau sebut nama generator-nya lewat `DB::sequenceName($tabel, 'id', $con)`.
+- DSN: `firebird:dbname={host}/{port}:{path_ke_fdb};charset={charset}`. `database` di config Firebird adalah **path file `.fdb` di server**, bukan nama database seperti driver lain.
+
+Detail lengkap (compile ekstensi, identifier UPPERCASE, `AVG()` integer, charset) ada di [Deploy → Firebird](deploy.md#firebird).
 
 ---
 
@@ -406,13 +416,14 @@ Tersedia: `int`, `float`, `bool`, `string`, `json`.
 
 | Hal | Perlakuan |
 | --- | --- |
-| Quoting | Backtick (MySQL), kutip ganda (Postgres, SQLite) |
-| Auto increment | `insertGetId()` selalu balikin id |
-| Boolean | Ditulis pakai tipe asli driver, dibaca `'1'`/`'0'` |
-| LIMIT/OFFSET | Sama. `offset()` tanpa `limit()` ditambal per driver |
+| Quoting | Backtick (MySQL), kutip ganda (Postgres, SQLite, Firebird) |
+| Auto increment | `insertGetId()` selalu balikin id (Firebird lewat generator+trigger otomatis dari `Schema::create()`) |
+| Boolean | Ditulis pakai tipe asli driver (Firebird: `SMALLINT`, bukan `BOOLEAN` — biar sama di 2.5 & 3.0), dibaca `'1'`/`'0'` |
+| LIMIT/OFFSET | Sama secara hasil. Firebird nganggo `ROWS … TO …`, bukan `LIMIT`/`OFFSET` — beda sintaks, hasil tetep konsisten liwat query builder |
 | Tipe hasil | Semua skalar jadi string kecuali diminta lewat `casts()` |
+| Transaksi | **Tidak tersedia di Firebird** — `DB::transaction()` `throw`, lihat [DB → Firebird](#firebird) |
 
-Jaminan ini berlaku untuk builder dan binding `{nama}`. SQL mentah yang memakai fitur khusus driver jadi tanggung jawabmu.
+Jaminan ini berlaku untuk builder dan binding `{nama}`. SQL mentah yang memakai fitur khusus driver jadi tanggung jawabmu — ini penting khususnya di Firebird, karena identifier tanpa kutip dilipat jadi UPPERCASE (lihat [Deploy → Firebird](deploy.md#firebird)).
 
 ---
 
@@ -420,24 +431,26 @@ Jaminan ini berlaku untuk builder dan binding `{nama}`. SQL mentah yang memakai 
 
 | Method | Arti |
 | --- | --- |
-| `Schema::create($tabel, $kolom, $con)` | `CREATE TABLE IF NOT EXISTS` |
-| `Schema::drop($tabel, $con)` | `DROP TABLE IF EXISTS` |
+| `Schema::create($tabel, $kolom, $con)` | `CREATE TABLE IF NOT EXISTS` (Firebird: dicek manual, lihat catatan di bawah) |
+| `Schema::drop($tabel, $con)` | `DROP TABLE IF EXISTS` (Firebird: dicek manual) |
 | `Schema::hasTable($tabel, $con)` | `bool` |
 | `Schema::columnType($tipe, $driver)` | Tipe asli driver |
 
-| Tipe | MySQL | PostgreSQL | SQLite |
-| --- | --- | --- | --- |
-| `id` | `BIGINT UNSIGNED AUTO_INCREMENT PK` | `BIGSERIAL PK` | `INTEGER PK AUTOINCREMENT` |
-| `string:n` | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` |
-| `text` | `TEXT` | `TEXT` | `TEXT` |
-| `int` | `INTEGER` | `INTEGER` | `INTEGER` |
-| `bigint` | `BIGINT` | `BIGINT` | `BIGINT` |
-| `bool` | `TINYINT(1)` | `BOOLEAN` | `INTEGER` |
-| `decimal:p,s` | `DECIMAL(p,s)` | `NUMERIC(p,s)` | `DECIMAL(p,s)` |
-| `datetime` | `DATETIME` | `TIMESTAMP` | `TEXT` |
-| `date` | `DATE` | `DATE` | `TEXT` |
+| Tipe | MySQL | PostgreSQL | SQLite | Firebird |
+| --- | --- | --- | --- | --- |
+| `id` | `BIGINT UNSIGNED AUTO_INCREMENT PK` | `BIGSERIAL PK` | `INTEGER PK AUTOINCREMENT` | `BIGINT PK` + generator/trigger otomatis |
+| `string:n` | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` |
+| `text` | `TEXT` | `TEXT` | `TEXT` | `BLOB SUB_TYPE TEXT` |
+| `int` | `INTEGER` | `INTEGER` | `INTEGER` | `INTEGER` |
+| `bigint` | `BIGINT` | `BIGINT` | `BIGINT` | `BIGINT` |
+| `bool` | `TINYINT(1)` | `BOOLEAN` | `INTEGER` | `SMALLINT` |
+| `decimal:p,s` | `DECIMAL(p,s)` | `NUMERIC(p,s)` | `DECIMAL(p,s)` | `DECIMAL(p,s)` |
+| `datetime` | `DATETIME` | `TIMESTAMP` | `TEXT` | `TIMESTAMP` |
+| `date` | `DATE` | `DATE` | `TEXT` | `DATE` |
 
 Sengaja minimalis — untuk seeding dan test, bukan pengganti sistem migrasi. Tidak ada `ALTER TABLE`, indeks, atau foreign key; tulis SQL sendiri lewat `DB::sql()` untuk itu.
+
+**Firebird tidak mendukung `IF NOT EXISTS`/`IF EXISTS` sama sekali** (dikonfirmasi gagal di 2.5 maupun 3.0) — `Schema::create()`/`drop()` menanganinya dengan cek `hasTable()` di PHP dulu, jadi API-nya tetap sama dari sisi pemanggil. Untuk kolom bertipe `id`, `Schema::create()` otomatis membuat `GENERATOR` + `TRIGGER BEFORE INSERT` berkonvensi nama `{tabel}_seq`/`{tabel}_bi` — pola ini yang tetap dipakai walau di 3.0 sekalipun (bukan `IDENTITY`), supaya satu jalur kode berlaku untuk kedua versi. `Schema::drop()` ikut membuang generator/trigger itu (best-effort, diabaikan kalau memang tidak ada).
 
 ---
 

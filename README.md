@@ -37,7 +37,7 @@ TukangPHP mengambil sikap sebaliknya:
 - **Nol dependency.** Yang dibutuhkan cuma PHP dan ekstensi PDO. Salin foldernya, jalan.
 - **Struktur folder = daftar route.** Tidak ada berkas konfigurasi routing yang bisa ketinggalan diperbarui.
 - **Kembalikan array, jadi JSON.** Tidak ada objek response yang harus dirangkai untuk kasus paling umum.
-- **Ganti database cukup dari config.** SQLite waktu ngoprek, MySQL atau PostgreSQL di server, kode aplikasi sama persis.
+- **Ganti database cukup dari config.** SQLite waktu ngoprek, MySQL/PostgreSQL/Firebird di server (termasuk database Firebird legacy yang sudah ada), kode aplikasi sama persis.
 - **Aman secara bawaan, bukan setelah dikonfigurasi.** Binding query pakai prepared statement, mode produksi tidak membocorkan detail internal, upload pakai daftar putih.
 
 Yang **tidak** ada di sini, dan memang sengaja: ORM, sistem migrasi, template engine, dependency injection container, event system, queue. Kalau butuh itu semua, pakai Laravel — jangan pakai ini.
@@ -48,20 +48,22 @@ Yang **tidak** ada di sini, dan memang sengaja: ORM, sistem migrasi, template en
 | --- | --- |
 | **Routing** | Dipetakan dari struktur folder. Ruas dinamis `[id].php`. Beberapa method per route. `HEAD` otomatis mengikuti `GET`. |
 | **Response** | `array` → JSON, string → `text/plain`. Kendali penuh lewat `Response::json()` kalau perlu. |
-| **Database** | PDO. SQLite, MySQL, PostgreSQL. Ganti driver dari config, kode tidak berubah. |
+| **Database** | PDO. SQLite, MySQL, PostgreSQL, Firebird 2.5 & 3.0. Ganti driver dari config, kode tidak berubah. |
 | **Query builder** | `where`/`orWhere`/`whereBetween`/`whereIn`, `join`, `groupBy`, agregat, paginasi. Identifier di-quote sesuai driver. |
-| **Konsistensi driver** | Auto-increment, boolean, `LIMIT`/`OFFSET`, dan quoting berperilaku sama di ketiga database. |
+| **Konsistensi driver** | Auto-increment, boolean, `LIMIT`/`OFFSET`, dan quoting berperilaku sama di semua database — kecuali `DB::transaction()` di Firebird, lihat catatan di bawah. |
 | **Validasi** | 14 rule bawaan, auto-`422`, cast tipe otomatis, rule custom lewat `Validator::extend()`. |
 | **Middleware** | Satu berkas `middleware.php` per folder, bisa jalan sebelum dan sesudah handler. |
 | **Error handling** | Mode debug/produksi, negosiasi JSON/HTML lewat `Accept`, log selalu lengkap, ID error untuk pelacakan. |
 | **Upload** | Daftar putih ekstensi, pemeriksaan isi lewat `finfo`, nama berkas acak, `422` otomatis. |
 | **CORS** | Config-driven, menolak kombinasi yang tidak sah alih-alih diam-diam gagal. |
-| **Test** | Harness sendiri tanpa dependency. 233 test, dijalankan di ketiga driver. |
+| **Test** | Harness sendiri tanpa dependency. 312 test, dijalankan di kelima driver. |
+
+> **Firebird:** `DB::transaction()` **tidak didukung** — `pdo_firebird` punya bug rollback yang dikonfirmasi tidak benar-benar membatalkan perubahan (lihat [Deploy → Firebird](docs/deploy.md#firebird)). Operasi satuan (insert/update/delete tanpa transaksi) aman dipakai seperti biasa.
 
 ## Persyaratan
 
-- **PHP 7.2** atau lebih baru
-- **PDO** + driver yang dipakai: `pdo_sqlite`, `pdo_mysql`, atau `pdo_pgsql`
+- **PHP 7.2** atau lebih baru (Firebird lewat `pdo_firebird` — cek `php -m` di server tujuan, ekstensi ini tidak selalu ikut bawaan)
+- **PDO** + driver yang dipakai: `pdo_sqlite`, `pdo_mysql`, `pdo_pgsql`, atau `pdo_firebird`
 - `fileinfo` (untuk upload), `curl` (untuk menjalankan test)
 - Apache dengan `mod_rewrite`, atau nginx — lihat [Deploy](docs/deploy.md)
 
@@ -112,7 +114,7 @@ curl http://127.0.0.1:8000/contoh
 | `GET /contoh/produk` | Query database, limit/offset, validasi |
 | `GET /contoh/produk/{id}` | Ruas dinamis |
 | `GET /contoh/produk/halaman` | Paginasi + agregat |
-| `GET /contoh/db/{driver}` | Query yang sama di sqlite / mysql / pgsql |
+| `GET /contoh/db/{driver}` | Query yang sama di sqlite / mysql / pgsql / firebird — nama koneksi ikut nama key di `config.php` |
 | `GET /contoh/aman/profil` | Middleware (logging + auth) |
 | `POST /contoh/unggah` | Upload berkas |
 | `POST /contoh/kirim` | Pencocokan method, 405 |
@@ -178,6 +180,6 @@ Router::dispatch();
 sh container/test.sh
 ```
 
-233 test: autoload dan bootstrap, layer database di ketiga driver, dan seluruh route contoh lewat HTTP betulan — termasuk pengecekan bahwa mode produksi tidak membocorkan apa pun dan berkas sensitif tidak bisa diunduh.
+312 test: autoload dan bootstrap, layer database di kelima driver (sqlite, mysql, pgsql, firebird 2.5, firebird 3.0), dan seluruh route contoh lewat HTTP betulan — termasuk pengecekan bahwa mode produksi tidak membocorkan apa pun dan berkas sensitif tidak bisa diunduh.
 
 Detail environment-nya ada di [Deploy → Environment test](docs/deploy.md#environment-test).

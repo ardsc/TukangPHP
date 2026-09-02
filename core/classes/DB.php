@@ -1,7 +1,7 @@
 <?php
 
 // ============================================================================
-// DB — layer database multi-driver (SQLite / MySQL / PostgreSQL)
+// DB — layer database multi-driver (SQLite / MySQL / PostgreSQL / Firebird)
 //
 // Kabeh koneksi liwat PDO. Driver dipilih seko config.php (`DATABASE`), dadi
 // ganti driver ora perlu ngutak-atik kode route.
@@ -54,6 +54,15 @@ class DB
             $port = isset($config["port"]) ? $config["port"] : 5432;
 
             return "pgsql:host={$host};port={$port};dbname={$database}";
+        }
+
+        if ("firebird" == $driver) {
+            $port = isset($config["port"]) ? $config["port"] : 3050;
+            $charset = isset($config["charset"]) ? $config["charset"] : "UTF8";
+
+            // "database" kene path .fdb ing server, DUDU jeneng database kaya
+            // driver liyane — Firebird nganggo path file langsung
+            return "firebird:dbname={$host}/{$port}:{$database};charset={$charset}";
         }
 
         $port = isset($config["port"]) ? $config["port"] : 3306;
@@ -371,9 +380,38 @@ class DB
     //
     // Dalan sing kepenak: nganggo DB::table(...)->insertGetId() sing wis
     // nganggo RETURNING, dadi ora gumantung sesi babar pisan.
+    // Firebird ora nduwe padanan lastval() postgres sing session-scoped —
+    // GEN_ID(jeneng, 0) maca generator GLOBAL, dadi kudu dijaluk jenenge
+    // sing cetha. Tanpa $sequence, ora ono cara aman kanggo mesthekake
+    // generator sing dijaluk pancen sing mentas kesenggol dening request
+    // iki — mula dilarang, dudu ditebak.
     public static function lastInsertId($con = "default", $sequence = null)
     {
         $pdo = self::connection($con);
+
+        if ("firebird" == self::driver($con)) {
+            if (null === $sequence) {
+                throw new DatabaseException(
+                    "DB::lastInsertId() ing firebird kudu dijaluk karo jeneng generator "
+                        . "($sequence) — Firebird ora nduwe global 'id pungkasan ing sesi iki' "
+                        . "kaya postgres. Nganggoa insertGetId(), utawa DB::sequenceName() "
+                        . "kanggo njukuk jeneng generator-e."
+                );
+            }
+
+            $statement = $pdo->prepare("SELECT GEN_ID(" . self::quote($sequence, $con) . ", 0) AS id FROM RDB\$DATABASE");
+            $statement->execute();
+
+            $row = $statement->fetch(PDO::FETCH_ASSOC);
+
+            // reset(), dudu $row["id"] — alias "id" sing ora dikutip nglipet
+            // dadi "ID" (uppercase) ing firebird
+            if (false === $row) return null;
+
+            $nilai = reset($row);
+
+            return null === $nilai ? null : (string) $nilai;
+        }
 
         if ("pgsql" == self::driver($con)) {
             $sql = null === $sequence
@@ -402,10 +440,17 @@ class DB
     }
 
     // Jeneng sequence sing nyangga kolom auto increment — kanggo dilebokake
-    // menyang lastInsertId() ing postgres.
+    // menyang lastInsertId() ing postgres lan firebird.
     public static function sequenceName($table, $column = "id", $con = "default")
     {
-        if ("pgsql" != self::driver($con)) return null;
+        $driver = self::driver($con);
+
+        // Firebird ora nduwe katalog kanggo nglacak generator mana sing
+        // nyangga trigger tartamtu — jenenge mung konvensi sing dipesthekake
+        // dhewe dening Schema::create(), dudu asil query.
+        if ("firebird" == $driver) return "{$table}_seq";
+
+        if ("pgsql" != $driver) return null;
 
         $row = self::fetchOne(
             "SELECT pg_get_serial_sequence('{tabel}', '{kolom}') AS urutan",
@@ -416,8 +461,21 @@ class DB
         return isset($row["urutan"]) ? $row["urutan"] : null;
     }
 
+    // DB::transaction() ora didhukung ing firebird: pdo_firebird nduwe bug
+    // sing dikonfirmasi tenanan (dites kaping pindho, ing Firebird 2.5.9 lan
+    // 3.0.10, klien padha — dadi dudu soal mismatch versi) — rollBack() ora
+    // tenanan mbatalake owahan, malah bisa ninggal lock nyangkut. Operasi
+    // siji-siji (insert/update/delete tanpa transaksi) tetep aman.
     public static function transaction($callback, $con = "default")
     {
+        if ("firebird" == self::driver($con)) {
+            throw new DatabaseException(
+                "DB::transaction() durung didhukung ing firebird — pdo_firebird nduwe bug "
+                    . "rollBack() sing ora tenanan mbatalake owahan. Nganggoa operasi siji-siji "
+                    . "utawa insertGetId(), aja gumantung transaksi kanggo firebird."
+            );
+        }
+
         $pdo = self::connection($con);
 
         $pdo->beginTransaction();
