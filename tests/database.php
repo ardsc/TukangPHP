@@ -438,6 +438,43 @@ foreach ($koneksi as $con => $driver) {
         assertNull($hasil["from"], "from null");
     });
 
+    // ---- integer ing kolom desimal ------------------------------------------
+
+    it("integer ing kolom desimal ora nggeser koma", function () use ($con) {
+        Schema::drop("nominal", $con);
+
+        Schema::create("nominal", ["kode" => "int", "harga" => "decimal:15,2"], $con);
+
+        DB::table("nominal", $con)->insert(["kode" => 1, "harga" => 150]);
+        DB::table("nominal", $con)->insert(["kode" => 2, "harga" => 1]);
+        DB::table("nominal", $con)->where("kode", 2)->update(["harga" => 15000]);
+
+        $harga = function ($kode) use ($con) {
+            $row = DB::table("nominal", $con)->casts(["harga" => "float"])->where("kode", $kode)->first();
+
+            return $row["harga"];
+        };
+
+        assertSame(150.0, $harga(1), "insert int");
+        assertSame(15000.0, $harga(2), "update int");
+
+        // where uga kudu bener — nek komane kegeser, sing kepilih baris liyo
+        $kode = function ($query) {
+            return array_column($query->orderBy("kode")->get(), "kode");
+        };
+
+        $tabel = function () use ($con) {
+            return DB::table("nominal", $con);
+        };
+
+        assertSame(["2"], $kode($tabel()->where("harga", 15000)), "where = int");
+        assertSame(["2"], $kode($tabel()->where("harga", ">", 1000)), "where > int");
+        assertSame(["1", "2"], $kode($tabel()->whereIn("harga", [150, 15000])), "whereIn int");
+        assertSame(["1"], $kode($tabel()->whereBetween("harga", 100, 200)), "whereBetween int");
+
+        Schema::drop("nominal", $con);
+    });
+
     // ---- primary key ---------------------------------------------------------
 
     it("insertGetId mbalekake primary key wujud teks apa anane", function () use ($con) {

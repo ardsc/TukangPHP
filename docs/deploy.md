@@ -436,3 +436,14 @@ Banyak database Firebird lawas (aplikasi Delphi/ERP era 2000-an, umum di Indones
     'charset' => 'WIN1252', // cek charset asli database, jangan asal UTF8
 ],
 ```
+
+**7. Integer ke kolom `NUMERIC`/`DECIMAL`: bug driver, sudah ditangani di `DB::bindParam()`.**
+
+`pdo_firebird` mengirim `PDO::PARAM_INT` mentah tanpa memperhitungkan skala kolom: `150000` di `NUMERIC(15,2)` tersimpan `1500.00`, tanpa error. Parameter di `WHERE` ikut salah, jadi `update()`/`delete()` bisa mengenai baris yang keliru. Terbukti di PHP 7.2 dan 8.5.13 dengan Firebird 2.5 dan 3.0. Query lewat `DB`/`QueryBuilder` sekarang mengirim integer sebagai string, sehingga server yang mengonversi.
+
+- Kalau memakai PDO langsung (`DB::connection()`), **jangan pakai `PDO::PARAM_INT`**; kirim sebagai string.
+- Data nominal yang pernah ditulis sebagai integer lewat versi lama **harus diperiksa**. Perbaikan ini tidak mengubah data yang sudah tersimpan.
+
+**8. Desimal ke kolom bulat dibulatkan diam-diam.**
+
+`'15.5'` ke `INTEGER` tersimpan `16`. Parameter `WHERE` juga dibulatkan: `where('stok', '<', '10.4')` diperlakukan sebagai `< 10`. Validasi tipenya di aplikasi (`Validator`) sebelum query.

@@ -174,6 +174,11 @@ class DB
 
     public static function bindParam($statement, $name, $value, $driver)
     {
+        // Bug pdo_firebird: PARAM_INT dikirim mentah tanpa ngetung skala kolom,
+        // dadi 15000 ing NUMERIC(15,2) kewoco 150.00 — ora ono error. Nek
+        // dikirim dadi string, server dhewe sing ngonversi manut tipe kolom.
+        $tipeInt = "firebird" == $driver ? PDO::PARAM_STR : PDO::PARAM_INT;
+
         if (null === $value) {
             $statement->bindValue(":{$name}", null, PDO::PARAM_NULL);
 
@@ -185,14 +190,14 @@ class DB
             if ("pgsql" == $driver) {
                 $statement->bindValue(":{$name}", $value, PDO::PARAM_BOOL);
             } else {
-                $statement->bindValue(":{$name}", $value ? 1 : 0, PDO::PARAM_INT);
+                $statement->bindValue(":{$name}", $value ? 1 : 0, $tipeInt);
             }
 
             return;
         }
 
         if (is_int($value)) {
-            $statement->bindValue(":{$name}", $value, PDO::PARAM_INT);
+            $statement->bindValue(":{$name}", $value, $tipeInt);
 
             return;
         }
